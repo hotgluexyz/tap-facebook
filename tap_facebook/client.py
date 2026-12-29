@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import typing as t
 from http import HTTPStatus
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 import pendulum
 from tap_facebook.auth import OAuth2Authenticator
@@ -127,7 +127,37 @@ class FacebookStream(RESTStream):
                 f"{response.status_code} Server Error: "
                 f"{response.content!s} (Reason: {response.reason}) for path: {full_path}"
             )
+            if "reduce the amount of data" in str(response.content).lower():
+                current_limit = getattr(self, "_page_limit", 25)
+                if current_limit > 1:
+                    self._page_limit = max(1, current_limit // 2)
+                    self.logger.warning(
+                        "Reducing %s page limit from %s to %s after Facebook payload error",
+                        self.name,
+                        current_limit,
+                        self._page_limit,
+                    )
             raise RetriableAPIError(msg, response)
+
+    def _request(
+        self,
+        prepared_request: requests.PreparedRequest,
+        context: dict | None,
+    ) -> requests.Response:
+        self._apply_page_limit(prepared_request)
+        return super()._request(prepared_request, context)
+
+    def _apply_page_limit(self, prepared_request: requests.PreparedRequest) -> None:
+        page_limit = getattr(self, "_page_limit", 25)
+        parsed = urlparse(prepared_request.url)
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        if "limit" not in query or query["limit"] == str(page_limit):
+            return
+        query["limit"] = str(page_limit)
+        prepared_request.prepare_url(
+            f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
+            query,
+        )
 
     def backoff_max_tries(self) -> int:
         """The number of attempts before giving up when retrying requests.
