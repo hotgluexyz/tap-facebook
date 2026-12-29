@@ -160,12 +160,9 @@ class FacebookStream(RESTStream):
         )
 
     def backoff_max_tries(self) -> int:
-        """The number of attempts before giving up when retrying requests.
+        """Give up after 12 tries so exponential backoff cannot run for days.
 
-        Setting to None will retry indefinitely.
-
-        Returns:
-            int: limit
+            12 retries ≈ 1 hour 8 minutes
         """
-        return 20
+        return 12
 
